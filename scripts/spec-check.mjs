@@ -324,14 +324,6 @@ function sequenceText(text) {
     .trim();
 }
 
-function flowText(text) {
-  return ascii(text)
-    .replace(/["]/g, "'")
-    .replace(/[[\]]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
 function truncate(text, limit = NOTE_LIMIT) {
   return text.length <= limit ? text : `${text.slice(0, limit - 3)}...`;
 }
@@ -388,45 +380,6 @@ function normalise(value) {
 
 function sameValue(left, right) {
   return JSON.stringify(normalise(left)) === JSON.stringify(normalise(right));
-}
-
-function sanitiseId(name) {
-  const cleaned = String(name).replace(/[^A-Za-z0-9_]/g, '_');
-  return /^[A-Za-z_]/.test(cleaned) ? cleaned : `n_${cleaned}`;
-}
-
-function renderFlowchart(traces) {
-  const nodes = new Set(['Start']);
-  const edges = new Map();
-  for (const trace of traces) {
-    const path = ['Start'];
-    for (const step of stepsOf(trace)) {
-      path.push(step.action === '' ? 'Done' : step.action);
-    }
-    for (const label of path) {
-      nodes.add(label);
-    }
-    for (let index = 1; index < path.length; index += 1) {
-      const key = `${path[index - 1]}\u0000${path[index]}`;
-      edges.set(key, (edges.get(key) || 0) + 1);
-    }
-  }
-  const ordered = ['Start', ...[...nodes].filter((name) => name !== 'Start' && name !== 'Done').sort()];
-  if (nodes.has('Done')) {
-    ordered.push('Done');
-  }
-  const lines = ['  flowchart LR'];
-  lines.push(...ordered.map((name) => `    ${sanitiseId(name)}["${flowText(name)}"]`));
-  const sortedEdges = [...edges.entries()].sort((a, b) => {
-    const [fromA, toA] = a[0].split('\u0000');
-    const [fromB, toB] = b[0].split('\u0000');
-    return fromA === fromB ? toA.localeCompare(toB) : fromA.localeCompare(fromB);
-  });
-  for (const [key, count] of sortedEdges) {
-    const [from, to] = key.split('\u0000');
-    lines.push(`    ${sanitiseId(from)} -->|"n=${count}"| ${sanitiseId(to)}`);
-  }
-  return lines.join('\n');
 }
 
 function renderSequence(trace, manifest, options = {}) {
@@ -642,9 +595,6 @@ function writeComment(exitCode) {
   }
 
   const sections = [];
-  if (report.passTraces.length > 0) {
-    sections.push(['Action flow', renderFlowchart(report.passTraces)]);
-  }
   if (report.exampleTrace !== null) {
     sections.push(['Example run', renderSequence(report.exampleTrace, manifest)]);
   }
@@ -949,7 +899,6 @@ function buildDiagrams(manifest) {
     if (report.passTraces.length === 0) {
       throw new Error('no Pass trace to draw');
     }
-    renderFlowchart(report.passTraces);
     if (manifest && report.exampleTrace !== null) {
       renderSequence(report.exampleTrace, manifest);
     }
