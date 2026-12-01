@@ -1,0 +1,14 @@
+node_modules/
+.tools/
+bin/
+ci-out/
+_apalache-out/
+specs/fizzbee/out/
+specs/*/states/
+*.itf.json
+*.dot
+.DS_Store
+specs/**/Payment_TTrace_*
+specs/**/states/
+specs/fizzbee/*.json
+states/
