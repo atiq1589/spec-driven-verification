@@ -7,4 +7,6 @@ data class TodoList(
     val id: UUID,
     val name: String,
     val createdAt: Instant,
+    val updatedAt: Instant,
+    val checked: Boolean = false,
 )
