@@ -1,4 +1,4 @@
-package com.atiq.todo
+package com.atiqul.todo
 
 import org.springframework.boot.autoconfigure.SpringBootApplication
 import org.springframework.boot.runApplication

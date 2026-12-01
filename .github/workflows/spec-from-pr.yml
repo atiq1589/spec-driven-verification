@@ -1,0 +1,153 @@
+name: spec-from-pr
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+    paths:
+      - 'src/**'
+      - '.spec/**'
+      - 'scripts/spec-*'
+      - '.github/workflows/spec-from-pr.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: spec-from-pr-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  spec:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Forks do not get the Copilot token, so they are skipped instead of failing.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Cache npm and Quint
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.npm
+            ~/.quint
+          key: quint-0.35.0-apalache-0.62.4-${{ runner.os }}
+
+      - name: Install Copilot CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install -g @github/copilot@1.0.117
+
+      - name: Check Copilot token
+        shell: bash
+        env:
+          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${COPILOT_GITHUB_TOKEN}" ]; then
+            echo "::error::The COPILOT_GITHUB_TOKEN secret is empty. Add a Copilot-enabled token as a repository secret so Copilot CLI can write the spec."
+            exit 1
+          fi
+
+      - name: Prepare inputs
+        id: inputs
+        shell: bash
+        env:
+          BASE_REF: ${{ github.base_ref || 'main' }}
+        run: |
+          set -euo pipefail
+          mkdir -p .spec-out
+          git diff "origin/${BASE_REF}...HEAD" -- src > .spec-out/diff.patch
+          if [ ! -s .spec-out/diff.patch ]; then
+            echo "::error::The diff against origin/${BASE_REF} touches nothing under src/, so there is nothing to model."
+            exit 1
+          fi
+
+          if git show "origin/${BASE_REF}:.spec/instructions.md" > .spec-out/instructions.md 2>/dev/null; then
+            sha="$(git rev-parse --short=12 "origin/${BASE_REF}")"
+            source_label="${BASE_REF}@${sha}"
+          else
+            cp .spec/instructions.md .spec-out/instructions.md
+            source_label="PR branch (not on ${BASE_REF} yet)"
+          fi
+          echo "SPEC_INSTRUCTIONS_SOURCE=${source_label}" >> "$GITHUB_ENV"
+          echo "Instructions source: ${source_label}"
+
+      - name: Generate and check spec
+        id: generate
+        shell: bash
+        env:
+          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+          COPILOT_MODEL: gpt-6-luna
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          rc=0
+          bash scripts/spec-generate.sh || rc=$?
+          echo "rc=${rc}" >> "$GITHUB_OUTPUT"
+          echo "spec-generate exited ${rc}"
+
+      - name: Upload spec artifacts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: spec-from-pr
+          path: .spec-out/
+          # .spec-out starts with a dot, which upload-artifact skips by default.
+          include-hidden-files: true
+          if-no-files-found: ignore
+
+      - name: Comment on PR
+        if: always() && github.event_name == 'pull_request' && hashFiles('.spec-out/comment.md') != ''
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const fs = require('node:fs');
+            const marker = '<!-- spec-from-pr -->';
+            const body = fs.readFileSync('.spec-out/comment.md', 'utf8');
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner,
+              repo,
+              issue_number,
+              per_page: 100,
+            });
+            const existing = comments.find((comment) => typeof comment.body === 'string' && comment.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
+              core.info(`updated comment ${existing.id}`);
+            } else {
+              await github.rest.issues.createComment({ owner, repo, issue_number, body });
+              core.info('created a new comment');
+            }
+
+      - name: Fail when the spec checks failed
+        if: always()
+        shell: bash
+        env:
+          RC: ${{ steps.generate.outputs.rc }}
+        run: |
+          set -euo pipefail
+          if [ "${RC:-}" != "0" ]; then
+            echo "::error::The generated spec did not pass: spec-generate.sh exited ${RC:-without a status}."
+            exit 1
+          fi
