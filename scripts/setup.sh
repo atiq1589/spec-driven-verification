@@ -31,4 +31,16 @@ fi
 echo "== installing Quint"
 npm install --silent
 
+# Apalache: `quint verify` downloads it with Node's fetch, which fails behind
+# some corporate proxies/TLS setups. Pre-place it where Quint looks instead.
+APALACHE_VERSION="0.62.4"
+APALACHE_DIR="$HOME/.quint/apalache-dist-${APALACHE_VERSION}/apalache"
+if [ ! -x "$APALACHE_DIR/bin/apalache-mc" ]; then
+  echo "== fetching Apalache ${APALACHE_VERSION}"
+  curl -sSL -o /tmp/apalache.tgz \
+    "https://github.com/apalache-mc/apalache/releases/download/v${APALACHE_VERSION}/apalache.tgz"
+  mkdir -p "$HOME/.quint/apalache-dist-${APALACHE_VERSION}"
+  tar -xzf /tmp/apalache.tgz -C "$HOME/.quint/apalache-dist-${APALACHE_VERSION}"
+fi
+
 echo "== tools ready"
