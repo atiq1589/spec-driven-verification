@@ -1,4 +1,4 @@
-package com.atiq.todo
+package com.atiqul.todo
 
 import org.junit.jupiter.api.Test
 import org.springframework.boot.test.context.SpringBootTest
