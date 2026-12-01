@@ -111,6 +111,8 @@ jobs:
         with:
           name: spec-from-pr
           path: .spec-out/
+          # .spec-out starts with a dot, which upload-artifact skips by default.
+          include-hidden-files: true
           if-no-files-found: ignore
 
       - name: Comment on PR
