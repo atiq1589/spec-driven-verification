@@ -6,6 +6,7 @@ on:
     types: [opened, synchronize, reopened]
     paths:
       - 'src/**'
+      - 'src/test/**'
       - '.spec/**'
       - 'scripts/spec-*'
       - '.github/workflows/spec-from-pr.yml'
@@ -41,6 +42,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+          cache: gradle
 
       - name: Cache npm and Quint
         uses: actions/cache@v6
@@ -72,6 +74,7 @@ jobs:
         shell: bash
         env:
           BASE_REF: ${{ github.base_ref || 'main' }}
+          PR_BODY: ${{ github.event.pull_request.body }}
         run: |
           set -euo pipefail
           mkdir -p .spec-out
@@ -81,7 +84,16 @@ jobs:
             exit 1
           fi
 
-          if git show "origin/${BASE_REF}:.spec/instructions.md" > .spec-out/instructions.md 2>/dev/null; then
+          # The PR description is author intent, so it travels as a file, never interpolated into
+          # a shell command.
+          printf '%s' "${PR_BODY:-}" > .spec-out/pr-description.md
+
+          # Use the PR's instructions when the PR itself changes them, so authors can see their
+          # edit take effect; otherwise the base branch is the fixed rulebook.
+          if git diff --name-only "origin/${BASE_REF}...HEAD" | grep -qx '.spec/instructions.md'; then
+            cp .spec/instructions.md .spec-out/instructions.md
+            source_label="PR branch (changes .spec/instructions.md)"
+          elif git show "origin/${BASE_REF}:.spec/instructions.md" > .spec-out/instructions.md 2>/dev/null; then
             sha="$(git rev-parse --short=12 "origin/${BASE_REF}")"
             source_label="${BASE_REF}@${sha}"
           else
@@ -91,6 +103,12 @@ jobs:
           echo "SPEC_INSTRUCTIONS_SOURCE=${source_label}" >> "$GITHUB_ENV"
           echo "Instructions source: ${source_label}"
 
+      - name: Run JUnit tests
+        shell: bash
+        # A failing test is a real finding: the checker reports it, so keep going and let it.
+        continue-on-error: true
+        run: ./gradlew test --console=plain --continue
+
       - name: Generate and check spec
         id: generate
         shell: bash
@@ -98,6 +116,7 @@ jobs:
           COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
           COPILOT_MODEL: gpt-6-luna
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          JUNIT_DIR: build/test-results/test
         run: |
           set -euo pipefail
           rc=0
@@ -110,7 +129,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: spec-from-pr
-          path: .spec-out/
+          path: |
+            .spec-out/
+            build/test-results/test/
           # .spec-out starts with a dot, which upload-artifact skips by default.
           include-hidden-files: true
           if-no-files-found: ignore
